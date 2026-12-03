@@ -67,6 +67,34 @@ struct ShottyTests {
 		)
 	}
 
+	/// An app's own marker, as apps declare it without linking Shotty.
+	private enum ShottyLayout { case component, screen }
+
+	private struct AppMarker: ViewModifier {
+		let layout: ShottyLayout
+		func body(content: Content) -> some View { content }
+	}
+
+	@Test func readsAnAppsOwnLayoutMarker() {
+		let screen = Text("x").modifier(AppMarker(layout: .screen))
+		let component = Text("x").modifier(AppMarker(layout: .component))
+		#expect(Shotty.declaredLayout(in: screen) == .screen)
+		#expect(Shotty.declaredLayout(in: component) == .component)
+	}
+
+	@Test func readsDeclaredLayoutFromTheViewType() {
+		let screen = Text("x").padding().shottyLayout(.screen).opacity(1)
+		#expect(Shotty.declaredLayout(in: screen) == .screen)
+		#expect(Shotty.declaredLayout(in: Text("x").padding()) == nil)
+	}
+
+	@Test func waitsForTwoMatchingFrames() async throws {
+		var frames = [Data([1]), Data([2]), Data([2]), Data([3])]
+		let settled = try await Shotty.settledFrame { frames.removeFirst() }
+		#expect(settled == Data([2]))
+		#expect(frames == [Data([3])])
+	}
+
 	@Test func layoutSizesSnapshots() async throws {
 		func pixelSize(_ data: Data) throws -> CGSize {
 			let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
@@ -83,6 +111,20 @@ struct ShottyTests {
 			try pixelSize(screen)
 				== CGSize(width: 1600, height: 1200) // 800 x 600 @2x
 		)
+	}
+
+	@Test func filtersPreviewsByFile() async throws {
+		#expect(Shotty.previewFiles(inModule: "ShottyTests") == ["ShottyTests"])
+		// A file without previews is reported, not silently skipped.
+		do {
+			try await Shotty.verifyPreviews(
+				inModule: "ShottyTests",
+				files: ["NoSuchFile"]
+			)
+			Issue.record("expected a missing-file failure")
+		} catch Shotty.VerificationError.multiple(let failures) {
+			#expect(failures == ["No #Preview in NoSuchFile.swift (module ShottyTests)"])
+		}
 	}
 
 	@Test func capturesMacroPreviews() async throws {

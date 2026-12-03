@@ -15,14 +15,18 @@ let package = Package(
         .library(
             name: "Shotty",
             targets: ["Shotty"]
-        )
+        ),
     ],
     targets: [
 		.target(
 			name: "Commons"
 		),
 		.target(
-			name: "Shotty"
+			name: "Shotty",
+			dependencies: ["ShottyLayout"]
+		),
+		.target(
+			name: "ShottyLayout"
 		),
         .testTarget(
             name: "CommonsTests",

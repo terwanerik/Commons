@@ -57,21 +57,38 @@ public enum Shotty {
 	/// Verifies every `#Preview` declared in `module` (the first path
 	/// component of `#fileID`, usually the target name).
 	///
+	/// `files` limits it to the previews in those source files, by name
+	/// without extension (`["TBButton"]`), so one screen or component can
+	/// be checked on its own; a listed file without previews fails.
+	/// Reference names don't depend on `files`, so pass the same
+	/// `testName` from every per-file test to share one set of images.
+	///
 	/// Uses SwiftUI internals (see `PreviewDiscovery`); test code only.
 	/// Runs all previews, then throws one error listing every failure.
 	public static func verifyPreviews(
 		inModule module: String,
+		files: Set<String>? = nil,
 		accuracy: Double = 0.99,
 		fileID: StaticString = #fileID,
 		file filePath: StaticString = #filePath,
 		testName: String = #function
 	) async throws {
-		let (found, unsupported) = PreviewDiscovery.previews(inModule: module)
+		let all = PreviewDiscovery.previews(inModule: module)
+		let wanted = { (previewFileID: String) in
+			files.map { $0.contains(sourceName(previewFileID)) } ?? true
+		}
+		let found = all.found.filter { wanted($0.fileID) }
+		let unsupported = all.unsupported.filter { error in
+			guard case .unsupportedPreview(let previewFileID, _, _) = error
+			else { return true }
+			return wanted(previewFileID)
+		}
+		let missing = (files ?? []).subtracting(found.map { sourceName($0.fileID) })
+			.sorted()
+			.map { "No #Preview in \($0).swift (module \(module))" }
 		var items = found.map { preview in
-			let file = URL(fileURLWithPath: preview.fileID)
-				.deletingPathExtension().lastPathComponent
-			return (
-				name: "\(file).\(preview.displayName ?? "line\(preview.line)")",
+			(
+				name: "\(sourceName(preview.fileID)).\(preview.displayName ?? "line\(preview.line)")",
 				view: AnyView(preview.view)
 			)
 		}
@@ -82,12 +99,29 @@ public enum Shotty {
 		}
 		try await verifyAll(
 			items,
-			extraFailures: unsupported.map(\.localizedDescription),
+			extraFailures: missing + unsupported.map(\.localizedDescription),
 			accuracy: accuracy,
 			fileID: fileID,
 			file: filePath,
 			testName: testName
 		)
+	}
+
+	/// The source files in `module` that declare a `#Preview`, by name
+	/// without extension, sorted. For checking that every screen and
+	/// component has its own snapshot test.
+	public static func previewFiles(inModule module: String) -> [String] {
+		let (found, unsupported) = PreviewDiscovery.previews(inModule: module)
+		var names = Set(found.map { sourceName($0.fileID) })
+		for case .unsupportedPreview(let fileID, _, _) in unsupported {
+			names.insert(sourceName(fileID))
+		}
+		return names.sorted()
+	}
+
+	/// `"TabBook/TBButton.swift"` → `"TBButton"`.
+	private static func sourceName(_ fileID: String) -> String {
+		URL(fileURLWithPath: fileID).deletingPathExtension().lastPathComponent
 	}
 
 	/// Verifies every preview of the given `PreviewProvider` types.
@@ -197,6 +231,9 @@ public enum Shotty {
 	/// `.shottyLayout(.screen)`, as a whole screen.
 	public static func capture<V: View>(_ view: V) async throws -> Data {
 		let box = ShottyLayoutBox()
+		let declared = declaredLayout(in: view)
+		// Endless animations (`repeatForever`) never settle; jump to the end.
+		let view = view.transaction { $0.disablesAnimations = true }
 		let probe = AnyView(
 			view.onPreferenceChange(ShottyLayoutKey.self) { box.layout = $0 }
 		)
@@ -229,7 +266,7 @@ public enum Shotty {
 		// First pass: let the layout preference arrive.
 		try await Task.sleep(for: .milliseconds(50))
 		var size = screen
-		if box.layout == .component {
+		if box.layout == .component, declared != .screen {
 			host.safeAreaRegions = []
 			host.rootView = component
 			let fit = host.sizeThatFits(in: unlimited)
@@ -242,19 +279,24 @@ public enum Shotty {
 		guard size.width > 0, size.height > 0 else {
 			throw VerificationError.couldNotCapture
 		}
-		// Let `.task` / `.onAppear` loads settle.
-		try await Task.sleep(for: .milliseconds(100))
-
 		let format = UIGraphicsImageRendererFormat()
 		format.scale = scale
-		let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-			window.drawHierarchy(
-				in: CGRect(origin: .zero, size: size),
-				afterScreenUpdates: true
-			)
+		let render = {
+			UIGraphicsImageRenderer(size: size, format: format)
+				.image { _ in
+					window.drawHierarchy(
+						in: CGRect(origin: .zero, size: size),
+						afterScreenUpdates: true
+					)
+				}
+				.cgImage.flatMap(encodePNG)
 		}
-		guard let cgImage = image.cgImage, let png = encodePNG(cgImage)
-		else { throw VerificationError.couldNotCapture }
+		_ = try await settledFrame(render)
+		// Spinners and other endless Core Animation never settle. Stop the
+		// clock at 0: every layer shows its model value (resting state).
+		window.layer.speed = 0
+		window.layer.timeOffset = 0
+		guard let png = render() else { throw VerificationError.couldNotCapture }
 		return png
 		#else
 		// Same idea as iOS: a real (offscreen) window and hosting view.
@@ -273,7 +315,7 @@ public enum Shotty {
 		try await Task.sleep(for: .milliseconds(50))
 
 		var size = screen
-		if box.layout == .component {
+		if box.layout == .component, declared != .screen {
 			controller.rootView = component
 			let fit = controller.sizeThatFits(in: unlimited)
 			size = CGSize(
@@ -287,11 +329,16 @@ public enum Shotty {
 		window.setContentSize(size)
 		let host = controller.view
 		host.frame = CGRect(origin: .zero, size: size)
-		host.layoutSubtreeIfNeeded()
-		try await Task.sleep(for: .milliseconds(100))
-		host.layoutSubtreeIfNeeded()
+		return try await settledFrame {
+			host.layoutSubtreeIfNeeded()
+			return render(host, size: size)
+		}
+		#endif
+	}
 
-		// Fixed pixel size so references match across displays.
+	#if canImport(AppKit) && !canImport(UIKit)
+	/// Fixed pixel size so references match across displays.
+	static func render(_ host: NSView, size: CGSize) -> Data? {
 		guard let rep = NSBitmapImageRep(
 			bitmapDataPlanes: nil,
 			pixelsWide: Int(size.width * scale),
@@ -304,13 +351,52 @@ public enum Shotty {
 			bytesPerRow: 0,
 			bitsPerPixel: 0
 		)
-		else { throw VerificationError.couldNotCapture }
+		else { return nil }
 		rep.size = size
 		host.cacheDisplay(in: host.bounds, to: rep)
-		guard let cgImage = rep.cgImage, let png = encodePNG(cgImage)
-		else { throw VerificationError.couldNotCapture }
-		return png
-		#endif
+		return rep.cgImage.flatMap(encodePNG)
+	}
+	#endif
+
+	/// Frames until two in a row match, so `.task` loads, sheets, popovers
+	/// and animations have settled. Gives up after ~3 s and keeps the last.
+	static func settledFrame(
+		_ frame: () -> Data?
+	) async throws -> Data {
+		var last: Data?
+		for _ in 0..<30 {
+			try await Task.sleep(for: .milliseconds(100))
+			guard let png = frame() else {
+				throw VerificationError.couldNotCapture
+			}
+			if png == last { return png }
+			last = png
+		}
+		guard let last else { throw VerificationError.couldNotCapture }
+		return last
+	}
+
+	/// The layout set with `.shottyLayout(_:)` in the view's own type, read
+	/// by name: any enum named `ShottyLayout`, from any module. Apps declare
+	/// their own (cases `component`, `screen`) so they never link Shotty;
+	/// a preference key from the app would be a different type here.
+	static func declaredLayout(in view: Any) -> ShottyLayout? {
+		var queue: [(Any, Int)] = [(view, 0)]
+		var visited = 0
+		// Modifiers sit near the top; the cap keeps big models cheap.
+		while !queue.isEmpty, visited < 2_000 {
+			let (value, depth) = queue.removeFirst()
+			visited += 1
+			let name = String(reflecting: type(of: value))
+			if name == "ShottyLayout" || name.hasSuffix(".ShottyLayout") {
+				return String(describing: value) == "screen" ? .screen : .component
+			}
+			guard depth < 12 else { continue }
+			for child in Mirror(reflecting: value).children {
+				queue.append((child.value, depth + 1))
+			}
+		}
+		return nil
 	}
 
 	private static func encodePNG(_ image: CGImage) -> Data? {
