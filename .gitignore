@@ -6,3 +6,7 @@ DerivedData/
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .netrc
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+.swiftpm/
