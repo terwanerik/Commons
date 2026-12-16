@@ -248,7 +248,13 @@ public enum Shotty {
 		let box = ShottyLayoutBox()
 		let declared = declaredLayout(in: view)
 		// Endless animations (`repeatForever`) never settle; jump to the end.
-		let view = view.transaction { $0.disablesAnimations = true }
+		// UIKit-hosted parts (tab bar accessory) don't get this transaction,
+		// but they do get the environment: views honouring Reduce Motion
+		// stop their endless animations. (Underscored: the public key path
+		// is get-only.)
+		let view = view
+			.transaction { $0.disablesAnimations = true }
+			.environment(\._accessibilityReduceMotion, true)
 		let probe = AnyView(
 			view.onPreferenceChange(ShottyLayoutKey.self) { box.layout = $0 }
 		)
@@ -297,7 +303,8 @@ public enum Shotty {
 		let format = UIGraphicsImageRendererFormat()
 		format.scale = scale
 		let render = {
-			UIGraphicsImageRenderer(size: size, format: format)
+			hideCarets(in: window)
+			return UIGraphicsImageRenderer(size: size, format: format)
 				.image { _ in
 					window.drawHierarchy(
 						in: CGRect(origin: .zero, size: size),
@@ -370,6 +377,14 @@ public enum Shotty {
 		rep.size = size
 		host.cacheDisplay(in: host.bounds, to: rep)
 		return rep.cgImage.flatMap(encodePNG)
+	}
+	#endif
+
+	#if canImport(UIKit)
+	/// The caret blinks, so a focused field would differ between captures.
+	private static func hideCarets(in view: UIView) {
+		if view is UITextInput { view.tintColor = .clear }
+		for subview in view.subviews { hideCarets(in: subview) }
 	}
 	#endif
 
