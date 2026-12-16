@@ -135,6 +135,42 @@ struct ShottyTests {
 		}
 	}
 
+	/// Animates endlessly unless Reduce Motion is on, like an equaliser.
+	private struct Pulse: View {
+		@Environment(\.accessibilityReduceMotion) private var reduceMotion
+		@State private var big = false
+		var body: some View {
+			Color.red
+				.frame(width: big ? 20 : 10, height: 10)
+				.frame(width: 20, alignment: .leading)
+				.animation(
+					reduceMotion
+						? nil
+						: .easeInOut(duration: 0.6)
+							.repeatForever(autoreverses: true),
+					value: big
+				)
+				.onAppear { big = !reduceMotion }
+		}
+	}
+
+	private struct PulseAtRest: View {
+		var body: some View {
+			Color.red
+				.frame(width: 10, height: 10)
+				.frame(width: 20, alignment: .leading)
+		}
+	}
+
+	@Test func capturesWithReduceMotionSoEndlessAnimationsRest() async throws {
+		let captures = [
+			try await Shotty.capture(Pulse()),
+			try await Shotty.capture(Pulse()),
+		]
+		let rest = try await Shotty.capture(PulseAtRest())
+		#expect(captures.allSatisfy { $0 == rest })
+	}
+
 	@Test func capturesPreviewProviders() async throws {
 		do {
 			try await Shotty.verifyPreviews(of: [Box_Previews.self])
