@@ -50,6 +50,91 @@ struct ShottyTests {
 		}
 	}
 
+	private struct Dot: View {
+		let color: Color
+		var body: some View {
+			Color.white
+				.frame(width: 20, height: 20)
+				.overlay(alignment: .topLeading) {
+					color.frame(width: 1, height: 1)
+				}
+		}
+	}
+
+	@Test func toleratesSmallChannelDifferences() async throws {
+		let name = UUID().uuidString
+		var reference: URL?
+		let base = Box(
+			color: Color(red: 100 / 255, green: 100 / 255, blue: 100 / 255)
+		)
+		let noisy = Box(
+			color: Color(red: 102 / 255, green: 102 / 255, blue: 102 / 255)
+		)
+
+		do {
+			try await Shotty.verify(base, name: name)
+			Issue.record("expected noReferenceFile")
+		} catch Shotty.VerificationError.noReferenceFile(let path) {
+			reference = path
+		}
+		defer {
+			if let reference {
+				do {
+					try FileManager.default.removeItem(at: reference)
+				} catch {
+					Issue.record(error)
+				}
+			}
+		}
+
+		try await Shotty.verify(
+			noisy,
+			name: name,
+			accuracy: 1.0,
+			pixelTolerance: 8
+		)
+		await #expect(throws: Shotty.VerificationError.self) {
+			try await Shotty.verify(
+				noisy,
+				name: name,
+				accuracy: 1.0,
+				pixelTolerance: 0
+			)
+		}
+	}
+
+	@Test func failsOnLargeDifferenceDespiteTolerance() async throws {
+		let name = UUID().uuidString
+		var reference: URL?
+
+		do {
+			try await Shotty.verify(Dot(color: .white), name: name)
+			Issue.record("expected noReferenceFile")
+		} catch Shotty.VerificationError.noReferenceFile(let path) {
+			reference = path
+		}
+		defer {
+			if let reference {
+				do {
+					try FileManager.default.removeItem(at: reference)
+				} catch {
+					Issue.record(error)
+				}
+			}
+		}
+
+		await #expect(throws: Shotty.VerificationError.self) {
+			try await Shotty.verify(
+				Dot(
+					color: Color(red: 55 / 255, green: 55 / 255, blue: 55 / 255)
+				),
+				name: name,
+				accuracy: 1.0,
+				pixelTolerance: 8
+			)
+		}
+	}
+
 	@Test func capturesPreviewProviders() async throws {
 		do {
 			try await Shotty.verifyPreviews(of: [Box_Previews.self])

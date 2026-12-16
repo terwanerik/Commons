@@ -63,12 +63,16 @@ public enum Shotty {
 	/// Reference names don't depend on `files`, so pass the same
 	/// `testName` from every per-file test to share one set of images.
 	///
+	/// `pixelTolerance` ignores per-channel differences up to that value
+	/// (rendering noise); with `accuracy: 1.0` any larger change fails.
+	///
 	/// Uses SwiftUI internals (see `PreviewDiscovery`); test code only.
 	/// Runs all previews, then throws one error listing every failure.
 	public static func verifyPreviews(
 		inModule module: String,
 		files: Set<String>? = nil,
 		accuracy: Double = 0.99,
+		pixelTolerance: UInt8 = 0,
 		fileID: StaticString = #fileID,
 		file filePath: StaticString = #filePath,
 		testName: String = #function
@@ -101,6 +105,7 @@ public enum Shotty {
 			items,
 			extraFailures: missing + unsupported.map(\.localizedDescription),
 			accuracy: accuracy,
+			pixelTolerance: pixelTolerance,
 			fileID: fileID,
 			file: filePath,
 			testName: testName
@@ -128,6 +133,7 @@ public enum Shotty {
 	public static func verifyPreviews(
 		of providers: [any _PreviewProvider.Type],
 		accuracy: Double = 0.99,
+		pixelTolerance: UInt8 = 0,
 		fileID: StaticString = #fileID,
 		file filePath: StaticString = #filePath,
 		testName: String = #function
@@ -144,6 +150,7 @@ public enum Shotty {
 			items,
 			extraFailures: [],
 			accuracy: accuracy,
+			pixelTolerance: pixelTolerance,
 			fileID: fileID,
 			file: filePath,
 			testName: testName
@@ -154,6 +161,7 @@ public enum Shotty {
 		_ items: [(name: String, view: AnyView)],
 		extraFailures: [String],
 		accuracy: Double,
+		pixelTolerance: UInt8,
 		fileID: StaticString,
 		file filePath: StaticString,
 		testName: String
@@ -165,6 +173,7 @@ public enum Shotty {
 					item.view,
 					name: item.name,
 					accuracy: accuracy,
+					pixelTolerance: pixelTolerance,
 					fileID: fileID,
 					file: filePath,
 					testName: testName
@@ -183,6 +192,7 @@ public enum Shotty {
 		name: String,
 		forceRecord: Bool = Shotty.forceRecord,
 		accuracy: Double = 0.99,
+		pixelTolerance: UInt8 = 0,
 		fileID: StaticString = #fileID,
 		file filePath: StaticString = #filePath,
 		testName: String = #function
@@ -208,7 +218,12 @@ public enum Shotty {
 		}
 
 		let oldCapture = try Data(contentsOf: fileURL)
-		guard diffCheck(old: oldCapture, new: newCapture, accuracy: accuracy)
+		guard diffCheck(
+			old: oldCapture,
+			new: newCapture,
+			accuracy: accuracy,
+			pixelTolerance: pixelTolerance
+		)
 		else {
 			throw VerificationError.diffFailure(
 				reference: try storeTemporary(oldCapture),
@@ -482,11 +497,13 @@ public enum Shotty {
 		#endif
 	}
 
-	/// True when at least `accuracy` of the pixels are identical.
+	/// True when at least `accuracy` of the pixels match, a pixel matching
+	/// when no RGBA channel differs by more than `pixelTolerance`.
 	private static func diffCheck(
 		old: Data,
 		new: Data,
-		accuracy: Double
+		accuracy: Double,
+		pixelTolerance: UInt8
 	) -> Bool {
 		guard
 			let old = pixels(of: old),
@@ -499,7 +516,12 @@ public enum Shotty {
 		var same = 0
 		for pixel in 0..<total {
 			let i = pixel * 4
-			if old.bytes[i..<i + 4] == new.bytes[i..<i + 4] { same += 1 }
+			let matches = (i..<i + 4).allSatisfy { channel in
+				let a = old.bytes[channel]
+				let b = new.bytes[channel]
+				return (a > b ? a - b : b - a) <= pixelTolerance
+			}
+			if matches { same += 1 }
 		}
 		return Double(same) / Double(max(total, 1)) >= accuracy
 	}
