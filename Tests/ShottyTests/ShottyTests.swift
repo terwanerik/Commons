@@ -234,6 +234,78 @@ struct ShottyTests {
 		)
 	}
 
+	#if !canImport(UIKit)
+	/// Stands in for an asset-catalog colour: resolves against the drawing
+	/// appearance, not SwiftUI's environment.
+	private struct AssetSwatch: View {
+		var body: some View {
+			Color(nsColor: NSColor(name: nil) {
+				$0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+					? .black : .white
+			})
+			.frame(width: 20, height: 20)
+		}
+	}
+
+	private struct SchemeSwatch: View {
+		@Environment(\.colorScheme) private var colorScheme
+		var body: some View {
+			(colorScheme == .dark ? Color.red : Color.green)
+				.frame(width: 20, height: 20)
+		}
+	}
+
+	private func firstPixel(_ png: Data) throws -> (r: UInt8, g: UInt8, b: UInt8) {
+		let bytes = try #require(Shotty.pixels(of: png)).bytes
+		return (bytes[0], bytes[1], bytes[2])
+	}
+
+	/// Captures under a light and a dark app appearance, standing in for the
+	/// Mac's system setting, and requires identical bytes.
+	private func captureInBothAppearances<V: View>(_ view: V) async throws -> Data {
+		let app = NSApplication.shared
+		let previous = app.appearance
+		defer { app.appearance = previous }
+		app.appearance = NSAppearance(named: .aqua)
+		let light = try await Shotty.capture(view)
+		app.appearance = NSAppearance(named: .darkAqua)
+		let dark = try await Shotty.capture(view)
+		#expect(light == dark)
+		return dark
+	}
+
+	@Test(arguments: [ColorScheme.light, .dark, nil])
+	func coloursFollowThePreferredColorScheme(scheme: ColorScheme?) async throws {
+		let asset = try firstPixel(
+			try await captureInBothAppearances(
+				AssetSwatch().preferredColorScheme(scheme)
+			)
+		)
+		let swiftUI = try firstPixel(
+			try await captureInBothAppearances(
+				SchemeSwatch().preferredColorScheme(scheme)
+			)
+		)
+		if scheme == .dark {
+			#expect(asset == (0, 0, 0))
+			#expect(swiftUI.r > swiftUI.g)
+		} else {
+			#expect(asset == (255, 255, 255))
+			#expect(swiftUI.g > swiftUI.r)
+		}
+	}
+
+	@Test func lightAndDarkCapturesDiffer() async throws {
+		let light = try await Shotty.capture(
+			AssetSwatch().preferredColorScheme(.light)
+		)
+		let dark = try await Shotty.capture(
+			AssetSwatch().preferredColorScheme(.dark)
+		)
+		#expect(light != dark)
+	}
+	#endif
+
 	@Test func filtersPreviewsByFile() async throws {
 		#expect(Shotty.previewFiles(inModule: "ShottyTests") == ["ShottyTests"])
 		// A file without previews is reported, not silently skipped.
