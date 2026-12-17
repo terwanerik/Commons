@@ -66,6 +66,9 @@ public enum Shotty {
 	/// `pixelTolerance` ignores per-channel differences up to that value
 	/// (rendering noise); with `accuracy: 1.0` any larger change fails.
 	///
+	/// macOS snapshots follow each preview's `.preferredColorScheme(_:)` and
+	/// are light without one, whatever the Mac's appearance.
+	///
 	/// Uses SwiftUI internals (see `PreviewDiscovery`); test code only.
 	/// Runs all previews, then throws one error listing every failure.
 	public static func verifyPreviews(
@@ -244,6 +247,11 @@ public enum Shotty {
 
 	/// Snapshots `view` as a component (natural size) or, when it uses
 	/// `.shottyLayout(.screen)`, as a whole screen.
+	///
+	/// On macOS the snapshot follows `.preferredColorScheme(_:)` and is light
+	/// when none is set, so it doesn't depend on the Mac's appearance. Use
+	/// that modifier for dark previews: `.environment(\.colorScheme, .dark)`
+	/// leaves asset-catalog and `NSColor` colours light.
 	public static func capture<V: View>(_ view: V) async throws -> Data {
 		let box = ShottyLayoutBox()
 		let declared = declaredLayout(in: view)
@@ -256,7 +264,11 @@ public enum Shotty {
 			.transaction { $0.disablesAnimations = true }
 			.environment(\._accessibilityReduceMotion, true)
 		let probe = AnyView(
-			view.onPreferenceChange(ShottyLayoutKey.self) { box.layout = $0 }
+			view
+				.onPreferenceChange(ShottyLayoutKey.self) { box.layout = $0 }
+				.onPreferenceChange(PreferredColorSchemeKey.self) {
+					box.colorScheme = $0
+				}
 		)
 		// Natural height; width is the natural width, capped at the screen width.
 		let component = AnyView(
@@ -332,9 +344,16 @@ public enum Shotty {
 			backing: .buffered,
 			defer: false
 		)
+		// Pinned, or dynamic colours would follow the Mac's appearance.
+		window.appearance = NSAppearance(named: .aqua)
 		window.contentViewController = controller
 		controller.view.frame = CGRect(origin: .zero, size: screen)
 		try await Task.sleep(for: .milliseconds(50))
+		if box.colorScheme == .dark {
+			window.appearance = NSAppearance(named: .darkAqua)
+			// Let SwiftUI update before measuring; metrics may differ.
+			try await Task.sleep(for: .milliseconds(50))
+		}
 
 		var size = screen
 		if box.layout == .component, declared != .screen {
@@ -375,7 +394,10 @@ public enum Shotty {
 		)
 		else { return nil }
 		rep.size = size
-		host.cacheDisplay(in: host.bounds, to: rep)
+		// Dynamic colours resolve against the current drawing appearance.
+		host.effectiveAppearance.performAsCurrentDrawingAppearance {
+			host.cacheDisplay(in: host.bounds, to: rep)
+		}
 		return rep.cgImage.flatMap(encodePNG)
 	}
 	#endif
@@ -542,7 +564,7 @@ public enum Shotty {
 	}
 
 	/// Decodes to RGBA8 so images with different encodings compare equal.
-	private static func pixels(
+	static func pixels(
 		of data: Data
 	) -> (width: Int, height: Int, bytes: [UInt8])? {
 		guard

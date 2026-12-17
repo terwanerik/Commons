@@ -7,9 +7,11 @@ import SwiftUI
 
 @_exported import ShottyLayout
 
-/// Receives the layout preference. Written on the main thread only.
+/// Receives the preview's preferences. Written on the main thread only.
 final class ShottyLayoutBox: @unchecked Sendable {
 	var layout = ShottyLayout.component
+	/// Set by `.preferredColorScheme(_:)`.
+	var colorScheme: ColorScheme?
 }
 
 extension View {
