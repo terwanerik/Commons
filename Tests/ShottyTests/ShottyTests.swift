@@ -353,6 +353,71 @@ struct ShottyTests {
 		)
 		#expect(light != dark)
 	}
+
+	private func redRows(_ png: Data) throws -> (rows: ClosedRange<Int>, scale: Double, height: Int)? {
+		let image = try #require(Shotty.pixels(of: png))
+		var rows: [Int] = []
+		var widest = 0
+		for y in 0..<image.height {
+			var count = 0
+			for x in 0..<image.width {
+				let i = (y * image.width + x) * 4
+				if image.bytes[i] > 200, image.bytes[i + 1] < 60, image.bytes[i + 2] < 60 {
+					count += 1
+				}
+			}
+			if count > 0 { rows.append(y) }
+			widest = max(widest, count)
+		}
+		guard let first = rows.first, let last = rows.last else { return nil }
+		return (first...last, Double(widest) / 30, image.height)
+	}
+
+	@Test func textDoesNotShiftOrCropTheCapture() async throws {
+		let png = try await Shotty.capture(
+			VStack(spacing: 0) {
+				Text("Hello")
+				Color.red.frame(width: 30, height: 10)
+			}
+			.padding(20)
+		)
+		let red = try #require(try redRows(png))
+		// The bar sits just above the 20 pt bottom padding.
+		let expectedLast = red.height - Int(20 * red.scale) - 1
+		#expect(abs(red.rows.upperBound - expectedLast) <= 2)
+
+		let textOnly = try await Shotty.capture(Text("Hello").padding(20))
+		let image = try #require(Shotty.pixels(of: textOnly))
+		let scale = image.height / 56 // 56 pt tall at the default text size
+		let band = max(1, scale * 18)
+		let background = Array(image.bytes[0..<4])
+		for y in 0..<band {
+			for x in 0..<image.width {
+				let i = (y * image.width + x) * 4
+				#expect(Array(image.bytes[i..<i + 4]) == background)
+			}
+		}
+	}
+
+	@Test func formWithControlsIsNotBlank() async throws {
+		let png = try await Shotty.capture(
+			VStack(alignment: .leading) {
+				Text("Title")
+				Text("Subtitle")
+				Button("Action") {}
+				Toggle("Option", isOn: .constant(true))
+				Color.red.frame(width: 30, height: 10)
+			}
+			.padding(20)
+		)
+		#expect(try redRows(png) != nil)
+		let image = try #require(Shotty.pixels(of: png))
+		let first = Array(image.bytes[0..<4])
+		let uniform = stride(from: 0, to: image.bytes.count, by: 4).allSatisfy {
+			Array(image.bytes[$0..<$0 + 4]) == first
+		}
+		#expect(!uniform)
+	}
 	#endif
 
 	@Test func filtersPreviewsByFile() async throws {
