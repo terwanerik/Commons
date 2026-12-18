@@ -66,6 +66,9 @@ public enum Shotty {
 	/// `pixelTolerance` ignores per-channel differences up to that value
 	/// (rendering noise); with `accuracy: 1.0` any larger change fails.
 	///
+	/// iOS snapshots follow each preview's `.preferredColorScheme(_:)` and
+	/// are light without one, whatever the simulator's appearance.
+	///
 	/// macOS snapshots follow each preview's `.preferredColorScheme(_:)` and
 	/// are light without one, whatever the Mac's appearance.
 	///
@@ -248,6 +251,11 @@ public enum Shotty {
 	/// Snapshots `view` as a component (natural size) or, when it uses
 	/// `.shottyLayout(.screen)`, as a whole screen.
 	///
+	/// On iOS the snapshot follows `.preferredColorScheme(_:)` and is light
+	/// when none is set, so it doesn't depend on the simulator's appearance.
+	/// Use that modifier for dark previews:
+	/// `.environment(\.colorScheme, .dark)` leaves UIKit-backed parts light.
+	///
 	/// On macOS the snapshot follows `.preferredColorScheme(_:)` and is light
 	/// when none is set, so it doesn't depend on the Mac's appearance. Use
 	/// that modifier for dark previews: `.environment(\.colorScheme, .dark)`
@@ -291,13 +299,23 @@ public enum Shotty {
 		let host = UIHostingController(rootView: probe)
 		let window = UIWindow(windowScene: scene)
 		window.frame = CGRect(origin: .zero, size: screen)
+		// Pinned, or the capture would follow the simulator's appearance.
+		window.overrideUserInterfaceStyle = .light
 		window.backgroundColor = .systemBackground
 		window.rootViewController = host
 		window.makeKeyAndVisible()
 		defer { window.isHidden = true }
 
-		// First pass: let the layout preference arrive.
+		// First pass: let the preferences arrive.
 		try await Task.sleep(for: .milliseconds(50))
+		// SwiftUI writes this override itself for `.preferredColorScheme`,
+		// so set it again either way.
+		window.overrideUserInterfaceStyle =
+			box.colorScheme == .dark ? .dark : .light
+		if box.colorScheme == .dark {
+			// Let SwiftUI update before measuring; metrics may differ.
+			try await Task.sleep(for: .milliseconds(50))
+		}
 		var size = screen
 		if box.layout == .component, declared != .screen {
 			host.safeAreaRegions = []
