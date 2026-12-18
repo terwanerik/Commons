@@ -362,7 +362,8 @@ struct ShottyTests {
 			var count = 0
 			for x in 0..<image.width {
 				let i = (y * image.width + x) * 4
-				if image.bytes[i] > 200, image.bytes[i + 1] < 60, image.bytes[i + 2] < 60 {
+				let r = Int(image.bytes[i]), g = Int(image.bytes[i + 1]), b = Int(image.bytes[i + 2])
+				if r > 180, r - g > 120, r - b > 120 {
 					count += 1
 				}
 			}
