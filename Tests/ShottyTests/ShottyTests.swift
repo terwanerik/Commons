@@ -295,6 +295,55 @@ struct ShottyTests {
 		}
 	}
 
+	/// Draws nothing but a small mark, so the corners show the background.
+	private struct NoBackground: View {
+		var body: some View {
+			Text("x").padding(40)
+		}
+	}
+
+	private func windowBackground(
+		_ name: NSAppearance.Name
+	) throws -> [Int] {
+		var color: NSColor?
+		try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+			color = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)
+		}
+		let resolved = try #require(color)
+		return [
+			resolved.redComponent,
+			resolved.greenComponent,
+			resolved.blueComponent,
+		].map { Int(($0 * 255).rounded()) }
+	}
+
+	@Test(arguments: [ColorScheme.light, .dark])
+	func drawsOnTheWindowBackground(scheme: ColorScheme) async throws {
+		let png = try await Shotty.capture(
+			NoBackground().preferredColorScheme(scheme)
+		)
+		let image = try #require(Shotty.pixels(of: png))
+		#expect(
+			stride(from: 3, to: image.bytes.count, by: 4)
+				.allSatisfy { image.bytes[$0] == 255 }
+		)
+		let expected = try windowBackground(
+			scheme == .dark ? .darkAqua : .aqua
+		)
+		let corner = image.bytes[0..<3].map(Int.init)
+		#expect(
+			zip(corner, expected).allSatisfy { abs($0 - $1) <= 3 },
+			"\(corner) is not \(expected)"
+		)
+	}
+
+	@Test func aViewsOwnBackgroundCoversTheWindowBackground() async throws {
+		let pixel = try firstPixel(
+			try await Shotty.capture(Box(color: .red))
+		)
+		#expect(pixel.r > 200 && pixel.g < 100 && pixel.b < 100)
+	}
+
 	@Test func lightAndDarkCapturesDiffer() async throws {
 		let light = try await Shotty.capture(
 			AssetSwatch().preferredColorScheme(.light)
