@@ -67,7 +67,8 @@ public enum Shotty {
 	/// (rendering noise); with `accuracy: 1.0` any larger change fails.
 	///
 	/// macOS snapshots follow each preview's `.preferredColorScheme(_:)` and
-	/// are light without one, whatever the Mac's appearance.
+	/// are light without one, whatever the Mac's appearance. Like iOS, they
+	/// are drawn on the window background of that colour scheme.
 	///
 	/// Uses SwiftUI internals (see `PreviewDiscovery`); test code only.
 	/// Runs all previews, then throws one error listing every failure.
@@ -251,7 +252,9 @@ public enum Shotty {
 	/// On macOS the snapshot follows `.preferredColorScheme(_:)` and is light
 	/// when none is set, so it doesn't depend on the Mac's appearance. Use
 	/// that modifier for dark previews: `.environment(\.colorScheme, .dark)`
-	/// leaves asset-catalog and `NSColor` colours light.
+	/// leaves asset-catalog and `NSColor` colours light. The background is
+	/// `NSColor.windowBackgroundColor`, the counterpart of iOS's
+	/// `systemBackground`.
 	public static func capture<V: View>(_ view: V) async throws -> Data {
 		let box = ShottyLayoutBox()
 		let declared = declaredLayout(in: view)
@@ -396,6 +399,13 @@ public enum Shotty {
 		rep.size = size
 		// Dynamic colours resolve against the current drawing appearance.
 		host.effectiveAppearance.performAsCurrentDrawingAppearance {
+			// The window's background isn't part of the content view; without
+			// this, views that draw none are recorded on transparency.
+			NSGraphicsContext.saveGraphicsState()
+			NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+			NSColor.windowBackgroundColor.setFill()
+			CGRect(origin: .zero, size: size).fill()
+			NSGraphicsContext.restoreGraphicsState()
 			host.cacheDisplay(in: host.bounds, to: rep)
 		}
 		return rep.cgImage.flatMap(encodePNG)
