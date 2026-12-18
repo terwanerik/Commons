@@ -359,6 +359,10 @@ public enum Shotty {
 		let maxWidth = screen.width
 		let unlimited = CGSize(width: maxWidth, height: .greatestFiniteMagnitude)
 		let controller = NSHostingController(rootView: probe)
+		// Shotty measures and sizes the window itself. By default the
+		// controller resizes the window to the SwiftUI view, which grows the
+		// hosting view past `size` and shifts or crops the capture.
+		controller.sizingOptions = []
 		let window = NSWindow(
 			contentRect: CGRect(origin: .zero, size: screen),
 			styleMask: [.borderless],
@@ -392,6 +396,11 @@ public enum Shotty {
 		let host = controller.view
 		host.frame = CGRect(origin: .zero, size: size)
 		return try await settledFrame {
+			// Keep the frame at `size`, so a drifted view can't shift the capture.
+			if host.frame.size != size {
+				window.setContentSize(size)
+				host.frame = CGRect(origin: .zero, size: size)
+			}
 			host.layoutSubtreeIfNeeded()
 			return render(host, size: size)
 		}
@@ -424,7 +433,7 @@ public enum Shotty {
 			NSColor.windowBackgroundColor.setFill()
 			CGRect(origin: .zero, size: size).fill()
 			NSGraphicsContext.restoreGraphicsState()
-			host.cacheDisplay(in: host.bounds, to: rep)
+			host.cacheDisplay(in: CGRect(origin: .zero, size: size), to: rep)
 		}
 		return rep.cgImage.flatMap(encodePNG)
 	}
